@@ -60,7 +60,7 @@ const DEMO_DATA = {
 // Last successful server response, kept in localStorage so the board can paint
 // instantly on the next visit (stale-while-revalidate) and survive a slow or
 // failed refresh instead of showing a blank "can't load data" screen.
-const CACHE_KEY = 'lgh_board_cache'
+const CACHE_KEY = 'lgh_live_board_v2'
 function readBoardCache() {
   try {
     const raw = localStorage.getItem(CACHE_KEY)
@@ -77,106 +77,99 @@ function writeBoardCache(data) {
   }
 }
 
+async function readLiveBoard() {
+  const response = await fetchWithRetry(APPS_SCRIPT_URL, { cache: 'no-store' }, { attempts: 2, timeoutMs: 20000 })
+  const data = await response.json()
+  if (![data.staff, data.jobs, data.allocations].every(Array.isArray)) {
+    throw new Error('The board feed returned unexpected data.')
+  }
+  return data
+}
+
 export function useAllocationData() {
   const [staff, setStaff] = useState([])
   const [jobs, setJobs] = useState([])
-  const [allocations, setAllocations] = useState({}) // { staffName: bucketId }
+  const [allocations, setAllocations] = useState({})
   const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState(null) // null | string
-  const [saveState, setSaveState] = useState('idle') // idle | saving | saved | error
-  const saveTimerRef = useRef(null)
+  const [loadError, setLoadError] = useState(null)
+  const [saveState, setSaveState] = useState('idle')
+  const reading = useRef(false)
+  const saving = useRef(false)
 
-  // Push a server-shaped payload ({ staff, jobs, allocations:[...] }) into state.
-  const applyData = useCallback((data) => {
-    const allocMap = {}
-    ;(data.allocations || []).forEach(a => { allocMap[a.name] = a.bucket })
-    setStaff(data.staff || [])
-    setJobs((data.jobs || []).filter(j => j.active?.toLowerCase() === 'yes'))
-    setAllocations(allocMap)
+  const applyData = useCallback(data => {
+    setStaff(data.staff)
+    setJobs(data.jobs.filter(job => job.active?.toLowerCase() === 'yes'))
+    setAllocations(Object.fromEntries(data.allocations.map(item => [item.name, item.bucket])))
   }, [])
 
-  const load = useCallback(async () => {
+  const acceptLive = useCallback(data => {
+    applyData(data)
+    writeBoardCache({ staff: data.staff, jobs: data.jobs, allocations: data.allocations })
     setLoadError(null)
-
-    if (USE_DEMO_DATA || APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL_HERE') {
-      setLoading(true)
-      await new Promise(r => setTimeout(r, 600))
-      applyData(DEMO_DATA)
-      setLoading(false)
-      return
-    }
-
-    // Stale-while-revalidate: paint the last good data instantly so a slow or
-    // failing refresh never shows a blank board. Only block with the skeleton
-    // when there is nothing cached to show.
-    const cached = readBoardCache()
-    if (cached) {
-      applyData(cached)
-      setLoading(false)
-    } else {
-      setLoading(true)
-    }
-
-    try {
-      const res = await fetchWithRetry(APPS_SCRIPT_URL)
-      let data
-      try {
-        data = await res.json()
-      } catch {
-        throw new Error('The data feed did not return valid data (got an HTML error page instead of JSON). The Google Apps Script web app likely needs re-deploying.')
-      }
-      applyData(data)
-      writeBoardCache({ staff: data.staff || [], jobs: data.jobs || [], allocations: data.allocations || [] })
-      setLoadError(null)
-    } catch (err) {
-      // If we already painted cached data, keep it on screen and stay quiet —
-      // a failed background refresh shouldn't alarm the user. Only surface the
-      // error when there was no cache to fall back on.
-      if (!cached) {
-        setLoadError(`Couldn't reach the data feed after several tries (${err.message}). The Google Apps Script web app may be slow to wake or need re-deploying — press Reload to try again.`)
-        setSaveState('error')
-      }
-    } finally {
-      setLoading(false)
-    }
   }, [applyData])
 
-  useEffect(() => { load() }, [load])
-
-  const persistAllocations = useCallback((allocs) => {
-    if (USE_DEMO_DATA || APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL_HERE') return
-    // Keep the local cache in step with the optimistic edit so the next visit
-    // paints the just-moved state instantly, even before the server confirms.
-    const cached = readBoardCache()
-    if (cached) {
-      cached.allocations = Object.entries(allocs).map(([name, bucket]) => ({ name, bucket }))
-      writeBoardCache(cached)
+  const load = useCallback(async () => {
+    if (reading.current || saving.current) return
+    reading.current = true
+    try {
+      if (USE_DEMO_DATA) { applyData(DEMO_DATA); return }
+      const cached = readBoardCache()
+      if (cached) { applyData(cached); setLoading(false) }
+      acceptLive(await readLiveBoard())
+    } catch {
+      setLoadError('The live feed did not respond. Any shown plan is the last verified copy. Use Refresh data to retry.')
+    } finally {
+      reading.current = false
+      setLoading(false)
     }
-    clearTimeout(saveTimerRef.current)
-    setSaveState('saving')
-    saveTimerRef.current = setTimeout(async () => {
-      try {
-        const body = Object.entries(allocs).map(([name, bucket]) => ({ name, bucket }))
-        const password = sessionStorage.getItem('lgh_admin_pw') || ''
-        await fetchWithRetry(APPS_SCRIPT_URL, {
-          method: 'POST',
-          body: JSON.stringify({ allocations: body, password }),
-        }, { attempts: 3 })
-        setSaveState('saved')
-        setTimeout(() => setSaveState('idle'), 2000)
-      } catch {
-        setSaveState('error')
-      }
-    }, 300)
-  }, [])
+  }, [applyData, acceptLive])
 
-  const handleMove = useCallback((staffName, newBucket) => {
-    setAllocations(prev => {
-      const next = { ...prev, [staffName]: newBucket }
-      persistAllocations(next)
-      return next
-    })
-  }, [persistAllocations])
+  useEffect(() => {
+    void load()
+    const refreshVisible = () => { if (!document.hidden) void load() }
+    const timer = setInterval(refreshVisible, 60000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [load])
+
+  const handleMove = useCallback(async (name, bucket) => {
+    if (USE_DEMO_DATA) { setAllocations(prev => ({ ...prev, [name]: bucket })); return }
+    const password = sessionStorage.getItem('lgh_admin_pw')
+    if (!password || reading.current || saving.current) { setSaveState('error'); return }
+    saving.current = true
+    setSaveState('saving')
+    try {
+      const current = await readLiveBoard()
+      const matches = current.allocations.filter(item => item.name === name)
+      const validBucket = ['leave', 'other', 'unassigned'].includes(bucket)
+        || current.jobs.some(job => job.ref === bucket && job.active?.toLowerCase() === 'yes')
+      if (matches.length > 1 || !current.staff.some(item => item.name === name) || !validBucket) {
+        throw new Error('The assignment no longer matches the current board.')
+      }
+      if (matches[0]?.bucket !== bucket) {
+        const updated = current.allocations.filter(item => item.name !== name)
+        updated.push({ name, bucket })
+        try {
+          await fetchWithRetry(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({ allocations: updated, password }),
+          }, { attempts: 1, timeoutMs: 20000 })
+        } catch { /* A redirected or timed-out response is resolved by reading the live values. */ }
+      }
+      const verified = await readLiveBoard()
+      acceptLive(verified)
+      const results = verified.allocations.filter(item => item.name === name)
+      if (results.length !== 1 || results[0].bucket !== bucket) throw new Error('The move was not confirmed.')
+      setSaveState('saved')
+    } catch {
+      setSaveState('error')
+    } finally {
+      saving.current = false
+    }
+  }, [acceptLive])
 
   return { staff, jobs, allocations, loading, loadError, saveState, handleMove, reload: load }
 }
