@@ -60,7 +60,7 @@ const DEMO_DATA = {
 // Last successful server response, kept in localStorage so the board can paint
 // instantly on the next visit (stale-while-revalidate) and survive a slow or
 // failed refresh instead of showing a blank "can't load data" screen.
-const CACHE_KEY = 'lgh_live_board_v2'
+const CACHE_KEY = 'lgh_live_board_v3'
 function readBoardCache() {
   try {
     const raw = localStorage.getItem(CACHE_KEY)
@@ -78,7 +78,11 @@ function writeBoardCache(data) {
 }
 
 async function readLiveBoard() {
-  const response = await fetchWithRetry(APPS_SCRIPT_URL, { cache: 'no-store' }, { attempts: 2, timeoutMs: 20000 })
+  // Apps Script keeps its own cache. Sheets API updates do not fire its edit trigger.
+  const url = new URL(APPS_SCRIPT_URL)
+  url.searchParams.set('lite', '1')
+  url.searchParams.set('fresh', '1')
+  const response = await fetchWithRetry(url.toString(), { cache: 'no-store' }, { attempts: 2, timeoutMs: 20000 })
   const data = await response.json()
   if (![data.staff, data.jobs, data.allocations].every(Array.isArray)) {
     throw new Error('The board feed returned unexpected data.')
