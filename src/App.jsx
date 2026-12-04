@@ -1,16 +1,12 @@
 import { useState } from 'react'
 import { useAllocationData } from './hooks/useAllocationData'
-import { useAuth } from './hooks/useAuth'
 import Header from './components/Header'
 import Board from './components/Board'
 import LoadingSkeleton from './components/LoadingSkeleton'
 import DemoNotice from './components/DemoNotice'
-import LoginModal from './components/LoginModal'
 
 export default function App() {
-  const { staff, jobs, allocations, loading, loadError, saveState, handleMove, reload } = useAllocationData()
-  const { isAdmin, login, logout } = useAuth()
-  const [showLogin, setShowLogin] = useState(false)
+  const { staff, jobs, allocations, loading, loadError, saveState, reload } = useAllocationData()
   const [search, setSearch] = useState('')
 
   const assignedCount = staff.filter(p => {
@@ -25,13 +21,13 @@ export default function App() {
         onReload={reload}
         totalStaff={staff.length}
         assignedCount={assignedCount}
-        isAdmin={isAdmin}
-        onLoginClick={() => setShowLogin(true)}
-        onLogout={logout}
+        isAdmin={false}
+        viewOnly
         search={search}
         onSearch={setSearch}
       />
       <DemoNotice />
+      <div role="status" className="px-6 py-2 text-sm text-slate-700 bg-amber-50 print:hidden">This board is view-only for now. Ask the office to update allocations.</div>
       {loadError && !loading && (
         <div className="mx-6 mt-4 rounded-brand border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 flex items-center justify-between gap-4">
           <span>
@@ -53,15 +49,9 @@ export default function App() {
           staff={staff}
           jobs={jobs}
           allocations={allocations}
-          onMove={handleMove}
-          isAdmin={isAdmin}
+          onMove={() => {}}
+          isAdmin={false}
           search={search}
-        />
-      )}
-      {showLogin && (
-        <LoginModal
-          onLogin={login}
-          onClose={() => setShowLogin(false)}
         />
       )}
     </div>

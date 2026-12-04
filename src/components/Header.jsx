@@ -1,4 +1,4 @@
-export default function Header({ saveState, onReload, totalStaff, assignedCount, isAdmin, onLoginClick, onLogout, search, onSearch }) {
+export default function Header({ saveState, onReload, totalStaff, assignedCount, isAdmin, viewOnly, onLoginClick, onLogout, search, onSearch }) {
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
   const saveLabel = { idle: null, saving: 'Saving…', saved: 'Saved ✓', error: 'Save failed' }[saveState]
@@ -73,7 +73,7 @@ export default function Header({ saveState, onReload, totalStaff, assignedCount,
           </svg>
         </button>
 
-        {isAdmin ? (
+        {!viewOnly && (isAdmin ? (
           <div className="flex items-center gap-2 pl-2 sm:pl-3 border-l border-surface-border">
             <span className="hidden sm:flex items-center gap-1.5 eyebrow text-[10px] font-medium px-2.5 py-1 rounded-full bg-brand/15 text-brand border border-brand/30">
               <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
@@ -102,7 +102,7 @@ export default function Header({ saveState, onReload, totalStaff, assignedCount,
             </svg>
             <span className="hidden sm:inline">Login</span>
           </button>
-        )}
+        ))}
       </div>
     </header>
   )

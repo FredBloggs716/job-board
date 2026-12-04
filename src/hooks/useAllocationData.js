@@ -94,7 +94,6 @@ export function useAllocationData() {
   const [loadError, setLoadError] = useState(null)
   const [saveState, setSaveState] = useState('idle')
   const reading = useRef(false)
-  const saving = useRef(false)
 
   const applyData = useCallback(data => {
     setStaff(data.staff)
@@ -109,7 +108,7 @@ export function useAllocationData() {
   }, [applyData])
 
   const load = useCallback(async () => {
-    if (reading.current || saving.current) return
+    if (reading.current) return
     reading.current = true
     try {
       if (USE_DEMO_DATA) { applyData(DEMO_DATA); return }
@@ -135,41 +134,5 @@ export function useAllocationData() {
     }
   }, [load])
 
-  const handleMove = useCallback(async (name, bucket) => {
-    if (USE_DEMO_DATA) { setAllocations(prev => ({ ...prev, [name]: bucket })); return }
-    const password = sessionStorage.getItem('lgh_admin_pw')
-    if (!password || reading.current || saving.current) { setSaveState('error'); return }
-    saving.current = true
-    setSaveState('saving')
-    try {
-      const current = await readLiveBoard()
-      const matches = current.allocations.filter(item => item.name === name)
-      const validBucket = ['leave', 'other', 'unassigned'].includes(bucket)
-        || current.jobs.some(job => job.ref === bucket && job.active?.toLowerCase() === 'yes')
-      if (matches.length > 1 || !current.staff.some(item => item.name === name) || !validBucket) {
-        throw new Error('The assignment no longer matches the current board.')
-      }
-      if (matches[0]?.bucket !== bucket) {
-        const updated = current.allocations.filter(item => item.name !== name)
-        updated.push({ name, bucket })
-        try {
-          await fetchWithRetry(APPS_SCRIPT_URL, {
-            method: 'POST',
-            body: JSON.stringify({ allocations: updated, password }),
-          }, { attempts: 1, timeoutMs: 20000 })
-        } catch { /* A redirected or timed-out response is resolved by reading the live values. */ }
-      }
-      const verified = await readLiveBoard()
-      acceptLive(verified)
-      const results = verified.allocations.filter(item => item.name === name)
-      if (results.length !== 1 || results[0].bucket !== bucket) throw new Error('The move was not confirmed.')
-      setSaveState('saved')
-    } catch {
-      setSaveState('error')
-    } finally {
-      saving.current = false
-    }
-  }, [acceptLive])
-
-  return { staff, jobs, allocations, loading, loadError, saveState, handleMove, reload: load }
+  return { staff, jobs, allocations, loading, loadError, saveState, reload: load }
 }
